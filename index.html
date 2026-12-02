@@ -108,41 +108,86 @@
     <script src="https://cdn.jsdelivr.net/npm/@teachablemachine/pose@0.8/dist/teachablemachine-pose.min.js"></script>
 
     <script>
-      const URL_MODELO = "./my_pose_model/";
+      const URL_MODELO = "./";
       let model, webcam, ctx, maxPredictions;
       let alertas = 0;
       let enMalaPostura = false;
+      let monitoreando = false;
 
       async function iniciar() {
-        document.getElementById("btnIniciar").disabled = true;
-        document.getElementById("estado").textContent = "Cargando modelo...";
+        const boton = document.getElementById("btnIniciar");
+        const cajaEstado = document.getElementById("estado");
+        boton.disabled = true;
+        cajaEstado.className = "";
+        cajaEstado.textContent = "Cargando modelo...";
 
-        const modelURL = URL_MODELO + "model.json";
-        const metadataURL = URL_MODELO + "metadata.json";
+        try {
+          if (!window.isSecureContext || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+            throw new Error("Abre esta página desde localhost o HTTPS para poder usar la cámara.");
+          }
+          if (typeof tmPose === "undefined") {
+            throw new Error("No se pudieron cargar las librerías. Revisa tu conexión a Internet y recarga la página.");
+          }
 
-        // 1. Cargar modelo de posturas
-        model = await tmPose.load(modelURL, metadataURL);
-        maxPredictions = model.getTotalClasses();
+          const modelURL = URL_MODELO + "model.json";
+          const metadataURL = URL_MODELO + "metadata.json";
+          model = await tmPose.load(modelURL, metadataURL);
+          maxPredictions = model.getTotalClasses();
 
-        // 2. Configurar cámara web (300x300, espejo activado)
-        const size = 300;
-        webcam = new tmPose.Webcam(size, size, true);
-        await webcam.setup();
-        await webcam.play();
+          cajaEstado.textContent = "Solicitando acceso a la cámara...";
+          const size = 300;
+          webcam = new tmPose.Webcam(size, size, true);
+          await webcam.setup();
+          await webcam.play();
 
-        // 3. Configurar canvas para dibujar video y esqueleto
-        const canvas = document.getElementById("canvas");
-        canvas.width = size;
-        canvas.height = size;
-        ctx = canvas.getContext("2d");
-
-        window.requestAnimationFrame(loop);
+          const canvas = document.getElementById("canvas");
+          canvas.width = size;
+          canvas.height = size;
+          ctx = canvas.getContext("2d");
+          monitoreando = true;
+          cajaEstado.textContent = "Cámara activa. Analizando postura...";
+          window.requestAnimationFrame(loop);
+        } catch (error) {
+          console.error("No se pudo iniciar el monitoreo:", error);
+          cajaEstado.className = "rojo";
+          const detalle = error instanceof Error ? error.message : String(error);
+          const mensajeNormalizado = detalle.toLowerCase();
+          if (
+            error.name === "NotAllowedError" ||
+            error.name === "PermissionDeniedError" ||
+            mensajeNormalizado.includes("could not open your camera") ||
+            mensajeNormalizado.includes("permission denied")
+          ) {
+            cajaEstado.textContent = "Permite el acceso a la cámara en el navegador e inténtalo de nuevo.";
+          } else if (error.name === "NotFoundError" || error.name === "DevicesNotFoundError") {
+            cajaEstado.textContent = "No se encontró una cámara conectada.";
+          } else if (error.name === "NotReadableError" || error.name === "TrackStartError") {
+            cajaEstado.textContent = "La cámara está ocupada por otra aplicación.";
+          } else {
+            cajaEstado.textContent = detalle || "No se pudo iniciar. Revisa la cámara y vuelve a intentarlo.";
+          }
+          boton.disabled = false;
+          boton.textContent = "Reintentar";
+        }
       }
 
       async function loop() {
-        webcam.update();
-        await predecir();
-        window.requestAnimationFrame(loop);
+        if (!monitoreando) return;
+        try {
+          webcam.update();
+          await predecir();
+          if (monitoreando) window.requestAnimationFrame(loop);
+        } catch (error) {
+          monitoreando = false;
+          console.error("Error durante la detección:", error);
+          const cajaEstado = document.getElementById("estado");
+          cajaEstado.className = "rojo";
+          const detalle = error instanceof Error ? error.message : String(error);
+          cajaEstado.textContent = `Error de detección: ${detalle}`;
+          const boton = document.getElementById("btnIniciar");
+          boton.disabled = false;
+          boton.textContent = "Reintentar";
+        }
       }
 
       async function predecir() {
